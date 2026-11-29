@@ -35,7 +35,7 @@ test('servidor e conexão real respondem às verificações de saúde', async t 
 
 test('rotas fora do escopo retornam erro padronizado', async t => {
   const { url } = await application(t);
-  for (const route of ['/api/services', '/api/login', '/missing']) {
+  for (const route of ['/api/inventory', '/api/login', '/missing']) {
     const response = await fetch(url + route);
     assert.equal(response.status, 404);
     assert.deepEqual(await response.json(), { error: {

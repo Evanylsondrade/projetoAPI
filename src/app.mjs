@@ -4,6 +4,8 @@ import { HttpError, errorResponse } from './errors.mjs';
 import { createAuth } from './auth.mjs';
 import { createTutors } from './tutors.mjs';
 import { createPets } from './pets.mjs';
+import { createServices } from './services.mjs';
+import { createAppointments } from './appointments.mjs';
 
 export const localOrigins = ['http://localhost:5173', 'http://127.0.0.1:5173', 'http://localhost:4173', 'http://127.0.0.1:4173', 'http://localhost:3001', 'http://127.0.0.1:3001'];
 
@@ -47,6 +49,8 @@ export function createApp({ db, logger = console, allowedOrigins = localOrigins,
   const auth = createAuth(db, { secureCookies, now });
   const tutors = createTutors(db);
   const pets = createPets(db);
+  const services = createServices(db);
+  const appointments = createAppointments(db, { now });
   return createServer({ requestTimeout: 15_000, headersTimeout: 10_000 }, async (request, response) => {
     const requestId = randomUUID();
     const headOnly = request.method === 'HEAD';
@@ -57,9 +61,13 @@ export function createApp({ db, logger = console, allowedOrigins = localOrigins,
       const path = url.pathname;
       const tutorMatch = path.match(/^\/api\/tutors\/([a-zA-Z0-9-]+)(\/deactivate)?$/);
       const petMatch = path.match(/^\/api\/pets\/([a-zA-Z0-9-]+)(\/(?:deactivate|transfer))?$/);
+      const serviceMatch = path.match(/^\/api\/services\/([a-zA-Z0-9-]+)(\/deactivate)?$/);
+      const appointmentMatch = path.match(/^\/api\/appointments\/([a-zA-Z0-9-]+)(\/(?:reschedule|status))?$/);
       const methods = ['/api/health', '/api/ready', '/api/auth/me'].includes(path) ? ['GET', 'HEAD']
         : ['/api/auth/login', '/api/auth/logout'].includes(path) ? ['POST']
-        : ['/api/tutors', '/api/pets'].includes(path) ? ['GET', 'HEAD', 'POST']
+        : ['/api/tutors', '/api/pets', '/api/services', '/api/appointments'].includes(path) ? ['GET', 'HEAD', 'POST']
+        : serviceMatch ? (serviceMatch[2] ? ['POST'] : ['GET', 'HEAD', 'PUT'])
+        : appointmentMatch ? (appointmentMatch[2] ? ['POST'] : ['GET', 'HEAD'])
         : petMatch ? (petMatch[2] ? ['POST'] : ['GET', 'HEAD', 'PUT'])
         : tutorMatch ? (tutorMatch[2] ? ['POST'] : ['GET', 'HEAD', 'PUT']) : null;
       if (!methods) {
@@ -113,6 +121,33 @@ export function createApp({ db, logger = console, allowedOrigins = localOrigins,
           const { user } = auth.authorize(request);
           data = petMatch[2] ? pets.transfer(petMatch[1], body, user) : pets.update(petMatch[1], body);
         } else data = pets.detail(petMatch[1]);
+      }
+      if (path === '/api/services' || serviceMatch) {
+        const reading = request.method === 'GET' || headOnly;
+        const roles = reading ? undefined : ['gerente'];
+        auth.authorize(request, roles);
+        if (reading) data = serviceMatch ? services.detail(serviceMatch[1]) : services.list(url.searchParams);
+        else if (serviceMatch?.[2]) data = services.deactivate(serviceMatch[1]);
+        else {
+          const body = await readJson(request);
+          auth.authorize(request, roles);
+          if (serviceMatch) data = services.update(serviceMatch[1], body);
+          else { data = services.create(body); status = 201; }
+        }
+      }
+      if (path === '/api/appointments' || appointmentMatch) {
+        auth.authorize(request);
+        if (request.method === 'GET' || headOnly) {
+          data = appointmentMatch ? appointments.detail(appointmentMatch[1]) : appointments.list(url.searchParams);
+        } else {
+          const body = await readJson(request);
+          const { user } = auth.authorize(request);
+          if (!appointmentMatch) {
+            data = appointments.create(body, user);
+            status = 201;
+          } else if (appointmentMatch[2] === '/reschedule') data = appointments.reschedule(appointmentMatch[1], body);
+          else data = appointments.changeStatus(appointmentMatch[1], body);
+        }
       }
       if (url.pathname === '/api/ready') {
         try { db.prepare('SELECT 1').get(); }
